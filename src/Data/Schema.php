@@ -24,6 +24,7 @@ use Spatie\LaravelData\DataCollection;
 use Spatie\LaravelData\Support\Factories\DataPropertyFactory;
 use Spatie\LaravelData\Support\Transformation\TransformationContext;
 use Spatie\LaravelData\Support\Transformation\TransformationContextFactory;
+use Spatie\LaravelData\Support\Types\Storage\AcceptedTypesStorage;
 use UnitEnum;
 use Xolvio\OpenApiGenerator\Attributes\CustomContentType;
 use Xolvio\OpenApiGenerator\Attributes\HttpResponseStatus;
@@ -236,7 +237,8 @@ class Schema extends Data
     {
         $type_name = ltrim($type_name, '\\');
 
-        if (! is_a($type_name, LaravelData::class, true)) {
+        ['kind' => $kind] = AcceptedTypesStorage::getAcceptedTypesAndKind($type_name);
+        if ($kind->isNonDataRelated()) {
             throw new RuntimeException("Type {$type_name} is not a Data class");
         }
 
@@ -259,7 +261,8 @@ class Schema extends Data
     {
         $type_name = ltrim($type_name, '\\');
 
-        if (! is_a($type_name, LaravelData::class, true)) {
+        ['kind' => $kind] = AcceptedTypesStorage::getAcceptedTypesAndKind($type_name);
+        if ($kind->isNonDataRelated()) {
             throw new RuntimeException("Type {$type_name} is not a Data class");
         }
 
@@ -297,6 +300,29 @@ class Schema extends Data
         }
 
         $class = $tag_type->getValueType()->__toString();
+        if (! class_exists($class) && str_starts_with($class, '\\')) {
+            if ($reflection instanceof ReflectionProperty || $reflection instanceof ReflectionMethod) {
+                $declaringClass = $reflection->getDeclaringClass();
+            } else {
+                throw new RuntimeException('Cannot resolve class from function reflection');
+            }
+
+            $fileName = $declaringClass->getFileName();
+            if ($fileName) {
+                $fileContents = file_get_contents($fileName);
+                $className = ltrim($class, '\\');
+
+                // Match use statements
+                preg_match_all('/use\s+([^;]+);/i', $fileContents, $matches);
+                foreach ($matches[1] as $useStatement) {
+                    $useStatement = trim($useStatement);
+                    if (str_ends_with($useStatement, '\\' . $className) || $useStatement === $className) {
+                        $class = '\\' . ltrim($useStatement, '\\');
+                        break;
+                    }
+                }
+            }
+        }
 
         return new self(
             type: 'array',
